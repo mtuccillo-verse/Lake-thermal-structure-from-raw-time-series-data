@@ -1,0 +1,92 @@
+# Logger Data heat maps
+  # This code is an adaptation of the R work group at GLEON 19
+  # and adapted from https://wlperry.github.io/2018_stats/34_lake_heatmaps.html
+  # See "README.md" for information on file formatting
+
+# install libraries====
+install.packages("tidyverse")
+install.packages("scales")
+install.packages("ggplot2")
+install.packages("akima") # for interpolations, see page for details
+install.packages("lubridate")
+install.packages("colorRamps")
+install.packages("patchwork")
+library(tidyverse)
+library(lubridate)
+library(ggplot2)
+library(scales)
+library(colorRamps)
+library(akima)
+library(patchwork)
+
+#load data=====
+ns.df <- 
+  read_csv("./nsdata.csv") 
+# ---NOTE: below, you can replace each "ns" with the abbreviation for your data set that you determine here ---
+
+### Step 1: PLOT RAW DATA
+  #clean up raw data
+ns_clean.df <- ns.df %>%
+  filter(wtemp>=0) %>% # select water temps that are greater or equal to 0, or not up to you.
+  filter(!is.na(wtemp)) %>% # remove all NA values
+  select(sampledate, depth, wtemp) # this selects only the variables that are needed
+  # deal with dates using dplyr
+ns_cleandates.df <- ns_clean.df %>%
+  mutate(date = as_date(sampledate)) %>% # make sure R knows your dates are dates, make a new column called "date" to host them
+  mutate(day = day(date)) %>% # create day variable for plotting
+  mutate(year = year(date)) %>% # create a four digit year column
+  select(-sampledate) # remove the initial date column
+  # plot our raw data!
+raw_ns <- ggplot(ns_cleandates.df, aes(x = date, y = depth, z = wtemp, fill =wtemp)) +
+  geom_raster() + # can also use geom_raster
+  scale_fill_gradientn(colours=matlab.like(10), na.value = 'gray', name="Water\nTemp \n(ºC)") + # use palleteer package for more colors if desired
+  scale_y_reverse(breaks=seq(2, 10, by = 1)) + # you can alter this to better demonstrate how your data reflect the depth of your lake
+  scale_x_date(date_breaks = "1 month", 
+               limits = as_date(c('2024-07-10','2025-06-08')), # change this to be the first day of the month your data set starts and ends
+               labels=date_format("%d-%b-%y"), expand=c(0,0)) + # you can change the date format and/or specify timezone using label_date=() instead
+  ylab("Depth (m)") + xlab("Date") +
+  theme(
+    axis.text.x = element_text(angle=45, hjust=1),
+    panel.background=element_rect(fill = "transparent", colour = "transparent"),plot.background=element_rect(fill="transparent",colour=NA),
+    axis.line.x = element_line(color="black", size = 0.3),
+    axis.line.y = element_line(color="black", size = 0.3),
+    panel.border = element_rect(colour = "black", fill=NA, size=0.3)) # feel free to change these aesthetic parameters!
+
+### Step 2: INTERPOLATE AND PLOT INTERPOLATED DATA
+  #interpolate water temp with depth
+ns_interp.df <- interp(x = as.numeric(ns_clean.df$sampledate), y = ns_clean.df$depth, z = ns_clean.df$wtemp,
+                            xo = seq(min(ns_clean.df$sampledate), max(ns_clean.df$sampledate), by = 0.5), # this interpolates diurnally (smallest recommended)
+                            yo = seq(min(ns_clean.df$depth), max(ns_clean.df$depth), by = 0.01), # this interpolates at 1-cm intervals if your data is in m (smallest)
+                            extrap=FALSE,linear=TRUE, # linear interpolation without extrapolating for a conservative approach
+                            duplicate="strip") # if you have duplicate values, you can remove them, or average them ("mean")
+  # convert  interpolated data into a data frame
+ns_interpclean.df <- interp2xyz(ns_interp.df, data.frame = TRUE)
+  # deal with dates using dplyr
+ns_interpclean.df <- ns_interpclean.df %>%
+  filter(x %in% as.numeric(ns.df$sampledate)) %>% # this matches the interpolated data with what is in the main data frame to remove dates we dont have
+  mutate(date = as_date(x)) %>% # interp turned dates into integers and this converts back
+  mutate(day = day(date)) %>% # create day variable for plotting
+  mutate(year = year(date)) %>% # create a four digit year column
+  select(-x) %>% #remove x column
+  rename(depth=y, wtemp=z)
+  # plot our interpolated data
+interp_ns <- ggplot(ns_interpclean.df, aes(x = date, y = depth, z = wtemp, fill = wtemp)) +
+  geom_tile() + # can also use geom_raster
+  scale_fill_gradientn(colours=matlab.like(10), na.value = 'gray', name="Water\nTemp \n(ºC)") + 
+  scale_y_reverse(breaks=seq(2, 10, by = 1)) + # you can alter this to better demonstrate how your data reflect the depth of your lake
+  scale_x_date(date_breaks = "1 month", 
+               limits = as_date(c('2024-07-10','2025-06-08')), # change this to be the start and end date of your data set
+               labels=date_format("%d-%b-%y"), expand=c(0,0)) + # you can change the date format and/or specify timezone using label_date=() instead
+  ylab("Depth (m)") + xlab("Date") + 
+  theme(
+    axis.text.x = element_text(angle=45, hjust=1),
+    panel.background=element_rect(fill = "transparent", colour = "transparent"),
+    plot.background=element_rect(fill="transparent",colour=NA),
+    axis.line.x = element_line(color="black", size = 0.3),
+    axis.line.y = element_line(color="black", size = 0.3),
+    panel.border = element_rect(colour = "black", fill=NA, size=0.3))
+
+### Step 3: MAKE A NICE FIGURE! :-)
+raw_ns + interp_ns
+
+# --- NOTE: to make seasonal (summer or winter) plots, re-plot and change the limits on scale_x_date()---
